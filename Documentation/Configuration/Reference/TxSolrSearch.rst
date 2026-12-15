@@ -266,6 +266,20 @@ query.filter
 
 Allows to predefine filters to apply to a search query. You can add multiple filters through a name to Lucene filter mapping. The filters support stdWrap.
 
+Security (CVE-2026-150626): These server-side TypoScript filters and results plugin
+filters retain their Solr query syntax. In contrast, filters passed through
+``tx_solr[additionalFilters]`` (also by ``SearchRequest::setAdditionalFilters()``)
+are parsed with edismax: nested queries, function queries and local parameters
+are not evaluated. Field queries, phrases, ranges, wildcards, Boolean operators,
+``-``, grouping and ``*:*`` remain supported. Invalid syntax is treated as search
+text, and ``!`` no longer negates a field; use ``-`` or ``NOT``. Request filter
+names ``siteHash`` and ``access`` are reserved, and a configured filter takes
+precedence over a request filter of the same name.
+
+Move filters needing advanced Solr syntax to trusted TypoScript or the results
+plugin. TypoScript supports stdWrap: escape or validate any request data inserted
+into a server-side filter rather than treating it as trusted Solr syntax.
+
 Example:
 
 .. code-block:: typoscript

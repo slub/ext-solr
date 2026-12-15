@@ -61,6 +61,24 @@ class HierarchyUrlDecoderTest extends UnitTest
     /**
      * @test
      */
+    public function escapesDoubleQuotesSoTheValueCannotLeaveThePhrase()
+    {
+        $expected = '"0-x\\" OR secret:alpha OR category:\\"/"';
+        self::assertSame($expected, $this->parser->decode('/x" OR secret:alpha OR category:"/'));
+    }
+
+    /**
+     * @test
+     */
+    public function escapesBackslashesBeforeDoubleQuotes()
+    {
+        $expected = '"0-x\\\\\\" OR secret:alpha OR category:\\\\\\"/"';
+        self::assertSame($expected, $this->parser->decode('/x\\" OR secret:alpha OR category:\\"/'));
+    }
+
+    /**
+     * @test
+     */
     public function canParseHierarchy2LevelQuery()
     {
         $expected = '"1-sport/skateboarding/"';

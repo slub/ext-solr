@@ -193,6 +193,56 @@ class QueryBuilderTest extends UnitTest
     /**
      * @test
      */
+    public function requestFiltersUseIsolatedEdismaxParameters()
+    {
+        $query = $this->builder->buildSearchQuery('', 10, [
+            'type' => 'type:pages',
+            'local' => '{!join from=type to=type}title:x*',
+            'nested' => '_query_:"{!join from=type to=type}title:x*"',
+            'function' => '_val_:"query({!lucene}title:x)"',
+            'all' => '(*:* -type:pages)',
+        ]);
+        $parser = "{!edismax uf='* -_query_ -_val_' qf=content mm=0 q.op=OR qs=0 bf='' bq='' boost='' v=\$af%d}";
+        foreach (['type', 'local', 'nested', 'function', 'all'] as $index => $key) {
+            self::assertSame(sprintf($parser, $index), $query->getFilterQuery($key)->getQuery());
+        }
+        $params = $this->getAllQueryParameters($query);
+        self::assertSame('type:pages', $params['af0']);
+        self::assertSame('{!join from=type to=type}title:x*', $params['af1']);
+        self::assertSame('_query_:"{!join from=type to=type}title:x*"', $params['af2']);
+        self::assertSame('_val_:"query({!lucene}title:x)"', $params['af3']);
+        self::assertSame('(( *:* ) -type:pages)', $params['af4']);
+    }
+
+    /**
+     * @test
+     */
+    public function requestFiltersCannotPreemptSystemOrConfiguredFilters()
+    {
+        $this->configurationMock->expects(self::any())->method('getSearchQueryFilterConfiguration')
+            ->willReturn(['trusted' => '{!lucene}type:pages']);
+        $query = $this->builder->buildSearchQuery('', 10, [
+            'siteHash' => '*:*',
+            'access' => '*:*',
+            'trusted' => 'type:news',
+            'empty' => '',
+            'blank' => " \t\f",
+        ]);
+        self::assertNull($query->getFilterQuery('siteHash'));
+        self::assertNull($query->getFilterQuery('access'));
+        self::assertSame('{!lucene}type:pages', $query->getFilterQuery('trusted')->getQuery());
+        self::assertSame('', $query->getFilterQuery('empty')->getQuery());
+        self::assertSame(trim(" \t\f"), $query->getFilterQuery('blank')->getQuery());
+        self::assertArrayNotHasKey('af0', $query->getParams());
+        $this->siteHashServiceMock->method('getSiteHashForDomain')->willReturn('trustedhash');
+        $this->builder->startFrom($query)->useSiteHashFromAllowedSites('example.org')->useUserAccessGroups([1]);
+        self::assertSame('siteHash:"trustedhash"', $query->getFilterQuery('siteHash')->getQuery());
+        self::assertSame('{!typo3access}0,1', $query->getFilterQuery('access')->getQuery());
+    }
+
+    /**
+     * @test
+     */
     public function buildSearchIsSettingNoAlternativeQueryByDefault()
     {
         $query = $this->builder->buildSearchQuery('initializeWithEmpty');
@@ -1641,5 +1691,31 @@ class QueryBuilderTest extends UnitTest
         $suggestQuery = $this->builder->buildSuggestQuery('bar', [], 3232, '');
         $queryParameters = $this->getAllQueryParameters($suggestQuery);
         self::assertSame('*:*', $queryParameters['q.alt'], 'Alterntive query is not set to wildcard query by default');
+    }
+
+    /**
+     * @test
+     */
+    public function suggestRequestFiltersUseIsolatedEdismaxParameters()
+    {
+        $this->configurationMock->expects(self::once())->method('getObjectByPathOrDefault')
+            ->willReturn(['suggestField' => 'spell', 'numberOfSuggestions' => 10]);
+        $this->builder = $this->getMockBuilder(QueryBuilder::class)
+            ->setConstructorArgs([$this->configurationMock, $this->loggerMock, $this->siteHashServiceMock])
+            ->onlyMethods(['useSiteHashFromTypoScript'])
+            ->getMock();
+        $this->builder->method('useSiteHashFromTypoScript')->willReturnCallback(function () {
+            return $this->builder->useFilter('siteHash:"trustedhash"', 'siteHash');
+        });
+
+        $query = $this->builder->buildSuggestQuery('foo', [
+            'access' => '*:*',
+            'siteHash' => '*:*',
+            'filter' => '{!join from=type to=type}title:x*',
+        ], 3232, '');
+        self::assertSame("{!edismax uf='* -_query_ -_val_' qf=content mm=0 q.op=OR qs=0 bf='' bq='' boost='' v=\$af0}", $query->getFilterQuery('filter')->getQuery());
+        self::assertSame('{!join from=type to=type}title:x*', $this->getAllQueryParameters($query)['af0']);
+        self::assertSame('{!typo3access}0', $query->getFilterQuery('access')->getQuery());
+        self::assertSame('siteHash:"trustedhash"', $query->getFilterQuery('siteHash')->getQuery());
     }
 }
