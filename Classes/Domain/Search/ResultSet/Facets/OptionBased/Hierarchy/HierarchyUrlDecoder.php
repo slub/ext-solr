@@ -51,6 +51,7 @@ class HierarchyUrlDecoder implements FacetUrlDecoderInterface
 
         $filterContent = HierarchyTool::unSubstituteSlashes($filterContent);
 
-        return '"' . str_replace('\\', '\\\\', $filterContent) . '"';
+        // Keep both backslashes and quotes inside the quoted Solr phrase.
+        return '"' . str_replace(['\\', '"'], ['\\\\', '\\"'], $filterContent) . '"';
     }
 }

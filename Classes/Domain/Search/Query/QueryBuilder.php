@@ -50,6 +50,12 @@ use TYPO3\CMS\Frontend\ContentObject\ContentObjectRenderer;
  */
 class QueryBuilder extends AbstractQueryBuilder
 {
+    /** System-owned filter names must not be preempted by request filters. */
+    protected const RESERVED_FILTER_NAMES_FROM_REQUEST = ['siteHash', 'access'];
+
+    /** Isolate request filters from nested/function queries and search parser settings. */
+    protected const FILTER_FROM_REQUEST_PARSER = "{!edismax uf='* -_query_ -_val_' qf=content mm=0 q.op=OR qs=0 bf='' bq='' boost='' v=\$%s}";
+
     /**
      * Additional filters, which will be added to the query, as well as to
      * suggest queries.
@@ -133,7 +139,7 @@ class QueryBuilder extends AbstractQueryBuilder
                 ->useQueryFieldsFromTypoScript()
                 ->useInitialQueryFromTypoScript()
                 ->useFiltersFromTypoScript()
-                ->useFilterArray($additionalFiltersFromRequest)
+                ->useFiltersFromRequest($additionalFiltersFromRequest)
                 ->useFacetingFromTypoScript()
                 ->useVariantsFromTypoScript()
                 ->useGroupingFromTypoScript()
@@ -164,11 +170,36 @@ class QueryBuilder extends AbstractQueryBuilder
             ->useUserAccessGroups(explode(',', $groupList))
             ->useOmitHeader();
 
-        if (!empty($additionalFilters)) {
-            $this->useFilterArray($additionalFilters);
-        }
+        $this->useFiltersFromRequest($additionalFilters);
 
         return $this->queryToBuild;
+    }
+
+    protected function useFiltersFromRequest(array $additionalFilters): self
+    {
+        $filterNumber = 0;
+        foreach ($additionalFilters as $filterName => $filterValue) {
+            if (in_array($filterName, self::RESERVED_FILTER_NAMES_FROM_REQUEST, true)) {
+                continue;
+            }
+            $this->useFilterFromRequest((string)$filterName, $filterValue, 'af' . $filterNumber++);
+        }
+        return $this;
+    }
+
+    protected function useFilterFromRequest(string $filterName, string $filterValue, string $parameterName): void
+    {
+        if ($this->queryToBuild->getFilterQuery($filterName) !== null) {
+            return;
+        }
+        // Solr ignores filters blank after Java's trim(); edismax cannot parse them.
+        if (trim($filterValue, "\x00..\x20") === '') {
+            $this->useFilter($filterValue, $filterName);
+            return;
+        }
+        // Edismax needs *:* to be a word of its own, including in groups and negations.
+        $this->queryToBuild->addParam($parameterName, str_replace('*:*', '( *:* )', $filterValue));
+        $this->useFilter(sprintf(self::FILTER_FROM_REQUEST_PARSER, $parameterName), $filterName);
     }
 
     /**
